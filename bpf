@@ -1,0 +1,105 @@
+import cv2
+import numpy as np
+import matplotlib.pyplot as plt
+from scipy.signal import convolve2d
+from google.colab import files
+from IPython.display import display
+
+#1.ЗАГРУЗКА ФОТО
+print("Загрузите изображение (нажмите 'Выбрать файл')")
+uploaded = files.upload()
+filename = next(iter(uploaded))
+img = cv2.imread(filename)
+img = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
+img_float = img.astype(np.float32) / 255.0
+
+#2.СВЁРТКА ЧЕРЕЗ БПФ
+def convolve_fft(image, kernel):
+    h, w = image.shape[:2]
+    kh, kw = kernel.shape[:2]
+
+    kernel_pad = np.zeros((h, w), dtype=np.float32)
+    kernel_pad[:kh, :kw] = kernel
+    kernel_pad = np.fft.ifftshift(kernel_pad)
+
+    #БПФ
+    f_img = np.fft.fft2(image)
+    f_kernel = np.fft.fft2(kernel_pad)
+
+    #Умножение спектров
+    f_result = f_img * f_kernel
+
+    #Обратное БПФ и действительная часть
+    result = np.fft.ifft2(f_result).real
+    return result
+
+#3.ГЕНЕРАЦИЯ ЯДЕР
+size = 51
+sigma = 5.0
+
+#Гаусс
+gauss = cv2.getGaussianKernel(size, sigma)
+gauss = gauss @ gauss.T
+
+#Размытие (среднее)
+mean = np.ones((size, size), dtype=np.float32) / (size * size)
+
+#Резкость
+sharp = np.array([[0, -1, 0],
+                  [-1, 5, -1],
+                  [0, -1, 0]], dtype=np.float32)
+
+#Лапласиан
+laplacian = np.array([[0, -1, 0],
+                      [-1, 4, -1],
+                      [0, -1, 0]], dtype=np.float32)
+
+kernels = {
+    "Gauss (51x51)": gauss,
+    "Mean blur (51x51)": mean,
+    "Sharpness (3x3)": sharp,
+    "Laplacian (3x3)": laplacian
+}
+
+#4.ПРИМЕНЕНИЕ К КАЖДОМУ КАНАЛУ
+def apply_fft_channels(img, kernel):
+    result = np.zeros_like(img)
+    for c in range(3):
+        result[:, :, c] = convolve_fft(img[:, :, c], kernel)
+    return np.clip(result, 0, 1)
+
+plt.figure(figsize=(15, 10))
+plt.subplot(2, 3, 1)
+plt.imshow(img)
+plt.title("Оригинал")
+plt.axis('off')
+
+for i, (name, kernel) in enumerate(kernels.items(), start=2):
+    # БПФ-свёртка
+    fft_res = apply_fft_channels(img_float, kernel)
+
+    if kernel.shape[0] <= 10:
+        spatial = np.zeros_like(img_float)
+        for c in range(3):
+            spatial[:, :, c] = convolve2d(img_float[:, :, c], kernel, mode='same')
+        spatial = np.clip(spatial, 0, 1)
+
+        plt.subplot(2, 3, i)
+        plt.imshow(spatial)
+        plt.title(f"{name}\n(пространственная)")
+        plt.axis('off')
+
+        i += 1
+        if i <= 6:
+            plt.subplot(2, 3, i)
+            plt.imshow(fft_res)
+            plt.title(f"{name}\n(БПФ)")
+            plt.axis('off')
+    else:
+        plt.subplot(2, 3, i)
+        plt.imshow(fft_res)
+        plt.title(f"{name}\n(БПФ)")
+        plt.axis('off')
+
+plt.tight_layout()
+plt.show()
